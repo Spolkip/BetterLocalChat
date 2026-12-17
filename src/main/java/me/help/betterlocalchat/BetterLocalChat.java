@@ -1,75 +1,39 @@
 package me.help.betterlocalchat;
 
+import java.util.List;
+import java.util.Objects;
 import me.help.betterlocalchat.handlers.ChatHandler;
 import me.help.betterlocalchat.handlers.CommandHandler;
 import me.help.betterlocalchat.handlers.TabHandler;
-import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
 
-public class BetterLocalChat extends JavaPlugin {
-
-    private ChatHandler chatHandler;
+public final class BetterLocalChat extends JavaPlugin {
+    private ChatHandler chat;
 
     @Override
     public void onEnable() {
-        getLogger().info("BetterLocalChat is starting...");
+        saveDefaultConfig();
+        chat = new ChatHandler(this);
+        loadConfig();
 
-        try {
-            // Initialize ChatHandler
-            chatHandler = new ChatHandler(this);
-            getLogger().info("ChatHandler initialized successfully.");
+        CommandHandler commands = new CommandHandler(this, chat);
+        for (String name : List.of("global", "local", "toggleglobalchat", "toggleglobalprefix", "staffchat",
+                "togglelocalview", "devchat", "globalplus", "chatspy", "channels", "betterlocalchat")) {
+            Objects.requireNonNull(getCommand(name), "Missing command in plugin.yml: " + name).setExecutor(commands);
+        }
+        getCommand("betterlocalchat").setTabCompleter(new TabHandler(chat.sounds()));
+        getServer().getPluginManager().registerEvents(chat, this);
+    }
 
-            // Load configuration
-            loadConfig();
-            getLogger().info("Configuration loaded successfully.");
-
-            // Register event listeners
-            Bukkit.getPluginManager().registerEvents(chatHandler, this);
-            getLogger().info("Event listeners registered successfully.");
-
-            // Register commands and tab completion
-            CommandHandler commandHandler = new CommandHandler(this, chatHandler);
-            TabHandler tabHandler = new TabHandler();
-            getLogger().info("CommandHandler initialized successfully.");
-
-            registerCommands(commandHandler, tabHandler);
-            getLogger().info("Commands registered successfully.");
-
-            // PlaceholderAPI check
-            if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-                getLogger().info("PlaceholderAPI detected! Prefixes will be processed with placeholders.");
-            } else {
-                getLogger().warning("PlaceholderAPI not found! Prefixes will not use placeholders.");
-            }
-
-            getLogger().info("BetterLocalChat has been enabled successfully!");
-        } catch (Exception e) {
-            getLogger().severe("An error occurred while enabling BetterLocalChat!");
-            e.printStackTrace();
-            getServer().getPluginManager().disablePlugin(this); // Disable plugin on error
+    @Override
+    public void onDisable() {
+        if (chat != null) {
+            chat.close();
         }
     }
 
-    private void registerCommands(CommandHandler commandHandler, TabHandler tabHandler) {
-        getCommand("global").setExecutor(commandHandler);
-        getCommand("local").setExecutor(commandHandler);
-        getCommand("toggleglobalchat").setExecutor(commandHandler);
-        getCommand("toggleglobalprefix").setExecutor(commandHandler);
-        getCommand("staffchat").setExecutor(commandHandler);
-        getCommand("togglelocalview").setExecutor(commandHandler);
-        getCommand("devchat").setExecutor(commandHandler);
-        getCommand("globalplus").setExecutor(commandHandler);
-        getCommand("chatspy").setExecutor(commandHandler);
-        getCommand("channels").setExecutor(commandHandler);
-
-        getCommand("betterlocalchat").setExecutor(commandHandler);
-        getCommand("betterlocalchat").setTabCompleter(tabHandler);
-    }
-
     public void loadConfig() {
-        saveDefaultConfig();
-        reloadConfig();  // Reload the config from disk
-        chatHandler.loadConfig();  // Reload settings in the ChatHandler
-        getLogger().info("Chat Plugin Config Loaded!");
+        reloadConfig();
+        chat.loadConfig();
     }
 }

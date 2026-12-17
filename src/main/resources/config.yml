@@ -6,6 +6,9 @@
 # The maximum distance (in blocks) that players can hear Local Chat.
 local-chat-radius: 100
 
+# Write accepted messages to per-channel files under plugins/BetterLocalChat/logs.
+log-chat: true
+
 # If true, the plugin will format global chat. If you use a different plugin
 # for global chat formatting (like EssentialsChat), set this to false.
 handle-global-chat-prefix: false
@@ -25,7 +28,7 @@ global-chat-cooldown: 3
 
 # --- Mention Notifications ---
 # The sound played when a player's name is mentioned in chat.
-# Set to "NONE" to disable ping sounds.
+# Use a namespaced sound key or a legacy enum name. Use "NONE" to disable all ping sounds.
 mention-sound: "ENTITY_EXPERIENCE_ORB_PICKUP"
 mention-pitch: 1.0
 mention-volume: 1.0
@@ -55,7 +58,7 @@ quick-prefixes:
   globalplus: "$"
 
 # --- Discord Webhooks ---
-# Paste your Discord webhook URLs here. Leave blank to disable.
+# Paste HTTPS Discord webhook URLs here. Leave blank to disable. Treat the URLs as secrets.
 discord-webhooks:
   global: ""
   staff: ""

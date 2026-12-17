@@ -1,223 +1,141 @@
 package me.help.betterlocalchat.handlers;
 
+import java.util.Locale;
 import me.help.betterlocalchat.BetterLocalChat;
 import org.bukkit.ChatColor;
-import org.bukkit.NamespacedKey;
-import org.bukkit.Sound;
-
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.persistence.PersistentDataType;
 
-public class CommandHandler implements CommandExecutor {
-
+public final class CommandHandler implements CommandExecutor {
     private final BetterLocalChat plugin;
-    private final ChatHandler chatHandler;
+    private final ChatHandler chat;
 
-    public CommandHandler(BetterLocalChat plugin, ChatHandler chatHandler) {
+    public CommandHandler(BetterLocalChat plugin, ChatHandler chat) {
         this.plugin = plugin;
-        this.chatHandler = chatHandler;
+        this.chat = chat;
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!(sender instanceof Player)) {
-            sender.sendMessage(ChatColor.RED + "This command can only be used by players!");
+        String name = command.getName().toLowerCase(Locale.ROOT);
+        if (name.equals("betterlocalchat")) {
+            return manage(sender, args);
+        }
+        if (!(sender instanceof Player player)) {
+            sender.sendMessage("Only players can use this command.");
             return true;
         }
 
-        Player player = (Player) sender;
-
-        String cmd = command.getName().toLowerCase();
-
-        // --- 1. Global Chat ---
-        if (cmd.equals("global") || cmd.equals("g")) {
-            if (!player.hasPermission("chat.global")) {
-                player.sendMessage(ChatColor.RED + "You do not have permission to join global chat.");
+        for (ChatModes channel : ChatModes.values()) {
+            if (name.equals(channel.command())) {
+                changeChannel(player, channel);
                 return true;
             }
-            if (chatHandler.getChatMode(player) == ChatModes.GLOBAL) {
-                player.sendMessage(ChatColor.RED + "You are already in Global Chat.");
-                return true;
-            }
-            chatHandler.setChatMode(player, ChatModes.GLOBAL);
-            player.sendMessage(ChatColor.GREEN + "You are now in Global Chat.");
-            return true;
         }
-
-        // --- 2. Local Chat ---
-        if (cmd.equals("local") || cmd.equals("l")) {
-            if (!player.hasPermission("chat.local")) {
-                player.sendMessage(ChatColor.RED + "You do not have permission to join local chat.");
-                return true;
-            }
-            if (chatHandler.getChatMode(player) == ChatModes.LOCAL) {
-                player.sendMessage(ChatColor.RED + "You are already in Local Chat.");
-                return true;
-            }
-            chatHandler.setChatMode(player, ChatModes.LOCAL);
-            player.sendMessage(ChatColor.YELLOW + "You are now in Local Chat.");
-            return true;
-        }
-
-        // --- 3. Channels List ---
-        if (cmd.equals("channels") || cmd.equals("chlist")) {
-            player.sendMessage(ChatColor.AQUA + "==== Available Chat Channels ====");
-
-            if (player.hasPermission("chat.local")) {
-                player.sendMessage(ChatColor.GOLD + "Local Chat " + ChatColor.GRAY + "(/l) - " + ChatColor.YELLOW + "Talk to nearby players");
-            }
-            if (player.hasPermission("chat.global")) {
-                player.sendMessage(ChatColor.GOLD + "Global Chat " + ChatColor.GRAY + "(/g) - " + ChatColor.YELLOW + "Talk to the whole server");
-            }
-            if (player.hasPermission("chat.paid")) {
-                player.sendMessage(ChatColor.LIGHT_PURPLE + "GlobalPlus Chat " + ChatColor.GRAY + "(/gp) - " + ChatColor.YELLOW + "Premium chat channel");
-            }
-            if (player.hasPermission("chat.staff")) {
-                player.sendMessage(ChatColor.RED + "Staff Chat " + ChatColor.GRAY + "(/sc) - " + ChatColor.YELLOW + "Private channel for staff");
-            }
-            if (player.hasPermission("chat.developer")) {
-                player.sendMessage(ChatColor.BLUE + "Developer Chat " + ChatColor.GRAY + "(/dc) - " + ChatColor.YELLOW + "Private channel for developers");
-            }
-
-            player.sendMessage(ChatColor.AQUA + "=================================");
-            return true;
-        }
-
-        // --- 4. Main Plugin Commands ---
-        if (cmd.equals("betterlocalchat") || cmd.equals("blc")) {
-
-            // Custom Mention Sound logic
-            if (args.length == 2 && args[0].equalsIgnoreCase("mentionsound")) {
-                if (player.hasPermission("chat.custommention")) {
-                    try {
-                        Sound sound = Sound.valueOf(args[1].toUpperCase());
-                        NamespacedKey key = new NamespacedKey(plugin, "mention_sound");
-                        player.getPersistentDataContainer().set(key, PersistentDataType.STRING, sound.name());
-
-                        player.sendMessage(ChatColor.GREEN + "Your mention sound has been updated to " + sound.name() + "!");
-                        player.playSound(player.getLocation(), sound, 1.0f, 1.0f);
-                    } catch (IllegalArgumentException e) {
-                        player.sendMessage(ChatColor.RED + "Invalid sound! Try: ENTITY_EXPERIENCE_ORB_PICKUP");
+        var state = chat.state(player);
+        switch (name) {
+            case "channels" -> {
+                player.sendMessage(ChatColor.AQUA + "Available chat channels:");
+                for (ChatModes channel : ChatModes.values()) {
+                    if (PermissionService.canUse(player, channel)) {
+                        player.sendMessage(ChatColor.GOLD + channel.displayName() + " (" + channel.alias() + ")");
                     }
-                } else {
-                    player.sendMessage(ChatColor.RED + "You do not have permission to set a custom mention sound.");
                 }
-                return true;
             }
-
-            // Reload Logic
-            if (args.length > 0 && args[0].equalsIgnoreCase("reload")) {
-                if (player.hasPermission("chat.reload")) {
-                    plugin.loadConfig();
-                    player.sendMessage(ChatColor.GREEN + "Local chat configuration reloaded!");
-                } else {
-                    player.sendMessage(ChatColor.RED + "You do not have permission to reload the chat.");
+            case "chatspy" -> {
+                if (allowed(player, "chat.spy")) {
+                    state.spy = !state.spy;
+                    player.sendMessage(toggleMessage("Social Spy", state.spy));
                 }
-                return true;
             }
-
-            // Help Logic
-            if (args.length > 0 && args[0].equalsIgnoreCase("help")) {
-                player.sendMessage(ChatColor.AQUA + "==== BetterLocalChat Commands ====");
-                player.sendMessage(ChatColor.GOLD + "/channels - " + ChatColor.YELLOW + "List your available channels");
-                player.sendMessage(ChatColor.GOLD + "/global (/g) - " + ChatColor.YELLOW + "Switch to global chat");
-                player.sendMessage(ChatColor.GOLD + "/local (/l) - " + ChatColor.YELLOW + "Switch to local chat");
-                player.sendMessage(ChatColor.GOLD + "/blc mentionsound <sound> - " + ChatColor.YELLOW + "Change your ping sound");
-                player.sendMessage(ChatColor.GOLD + "/chatspy - " + ChatColor.YELLOW + "Toggle Admin Spy mode");
-                player.sendMessage(ChatColor.GOLD + "/blc reload - " + ChatColor.YELLOW + "Reload config");
-                player.sendMessage(ChatColor.AQUA + "=================================");
-                return true;
+            case "toggleglobalchat" -> {
+                if (allowed(player, "chat.togglevisibility")) {
+                    state.globalVisible = !state.globalVisible;
+                    player.sendMessage(toggleMessage("Global chat visibility", state.globalVisible));
+                }
             }
-
-            player.sendMessage(ChatColor.RED + "Usage: /betterlocalchat <reload/help/mentionsound>");
-            return true;
+            case "togglelocalview" -> {
+                if (allowed(player, "chat.seealllocal")) {
+                    state.seeAllLocal = !state.seeAllLocal;
+                    player.sendMessage(toggleMessage("All local chats", state.seeAllLocal));
+                }
+            }
+            case "toggleglobalprefix" -> {
+                if (allowed(player, "chat.toggleglobalprefix")) {
+                    boolean enabled = !chat.isHandlingGlobalPrefix();
+                    chat.setHandleGlobalPrefix(enabled);
+                    player.sendMessage(toggleMessage("Global chat formatting", enabled));
+                }
+            }
+            default -> { return false; }
         }
-
-        // --- 5. Social Spy ---
-        if (cmd.equals("chatspy") || cmd.equals("spy")) {
-            if (player.hasPermission("chat.spy")) {
-                chatHandler.toggleAdminSpy(player);
-            } else {
-                player.sendMessage(ChatColor.RED + "You do not have permission to use Chat Spy.");
-            }
-            return true;
-        }
-
-        // --- 6. Staff Chat ---
-        if (cmd.equals("staffchat") || cmd.equals("sc")) {
-            if (!player.hasPermission("chat.staff")) {
-                player.sendMessage(ChatColor.RED + "You do not have permission to use Staff Chat.");
-                return true;
-            }
-            handleToggle(player, ChatModes.STAFF, ChatColor.RED + "You are now in Staff Chat.");
-            return true;
-        }
-
-        // --- 7. Developer Chat ---
-        if (cmd.equals("devchat") || cmd.equals("dc")) {
-            if (!player.hasPermission("chat.developer")) {
-                player.sendMessage(ChatColor.RED + "You do not have permission to use Developer Chat.");
-                return true;
-            }
-            handleToggle(player, ChatModes.DEVELOPER, ChatColor.AQUA + "You are now in Developer Chat.");
-            return true;
-        }
-
-        // --- 8. GlobalPlus Chat ---
-        if (cmd.equals("globalplus") || cmd.equals("gp")) {
-            if (!player.hasPermission("chat.paid")) {
-                player.sendMessage(ChatColor.RED + "You do not have permission to use GlobalPlus Chat.");
-                return true;
-            }
-            handleToggle(player, ChatModes.GLOBALPLUS, ChatColor.LIGHT_PURPLE + "You are now in GlobalPlus Chat.");
-            return true;
-        }
-
-        // --- 9. Toggle Visibility / View Modes ---
-        if (cmd.equals("toggleglobalchat") || cmd.equals("tgc")) {
-            if (player.hasPermission("chat.togglevisibility")) {
-                chatHandler.toggleGlobalChatVisibility(player);
-            } else {
-                player.sendMessage(ChatColor.RED + "You do not have permission to toggle global chat visibility.");
-            }
-            return true;
-        }
-
-        if (cmd.equals("toggleglobalprefix") || cmd.equals("tgp")) {
-            if (player.hasPermission("chat.toggleglobalprefix")) {
-                boolean currentlyHandling = chatHandler.isHandlingGlobalPrefix();
-                chatHandler.setHandleGlobalChatPrefix(!currentlyHandling);
-                player.sendMessage(ChatColor.BLUE + "Global chat prefix handling is now " +
-                        (currentlyHandling ? ChatColor.RED + "disabled" : ChatColor.GREEN + "enabled") + ".");
-            } else {
-                player.sendMessage(ChatColor.RED + "You do not have permission to toggle global chat prefix.");
-            }
-            return true;
-        }
-
-        if (cmd.equals("togglelocalview")) {
-            if (player.hasPermission("chat.seealllocal")) {
-                chatHandler.toggleSeeAllLocalChats(player);
-            } else {
-                player.sendMessage(ChatColor.RED + "You do not have permission to see all local chats.");
-            }
-            return true;
-        }
-
-        return false;
+        return true;
     }
 
-    private void handleToggle(Player player, ChatModes targetMode, String joinMessage) {
-        if (chatHandler.getChatMode(player) == targetMode) {
-            ChatModes revertTo = chatHandler.isReturnToGlobalOnLeaveStaffChat() ? ChatModes.GLOBAL : ChatModes.LOCAL;
-            chatHandler.setChatMode(player, revertTo);
-            player.sendMessage(ChatColor.GREEN + "You left the channel and returned to " + revertTo.name() + " chat.");
+    private boolean manage(CommandSender sender, String[] args) {
+        if (args.length == 0 || (args.length == 1 && args[0].equalsIgnoreCase("help"))) {
+            sender.sendMessage(ChatColor.GOLD + "/channels");
+            sender.sendMessage(ChatColor.YELLOW + "/l, /g, /sc, /dc, /gp");
+            if (sender instanceof Player && sender.hasPermission("chat.custommention")) {
+                sender.sendMessage(ChatColor.YELLOW + "/blc mentionsound <sound>");
+            }
+            if (sender.hasPermission("chat.reload")) {
+                sender.sendMessage(ChatColor.YELLOW + "/blc reload");
+            }
+        } else if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
+            if (allowed(sender, "chat.reload")) {
+                plugin.loadConfig();
+                sender.sendMessage(ChatColor.GREEN + "BetterLocalChat configuration reloaded.");
+            }
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("mentionsound") && sender instanceof Player player) {
+            if (allowed(player, "chat.custommention")) {
+                if (chat.setMentionSound(player, args[1])) {
+                    player.sendMessage(ChatColor.GREEN + "Mention sound updated.");
+                } else {
+                    player.sendMessage(ChatColor.RED + "Unknown sound. Try minecraft:entity.experience_orb.pickup.");
+                }
+            }
         } else {
-            chatHandler.setChatMode(player, targetMode);
-            player.sendMessage(joinMessage);
+            sender.sendMessage(ChatColor.RED + "Usage: /blc <help|reload|mentionsound <sound>>");
         }
+        return true;
+    }
+
+    private void changeChannel(Player player, ChatModes channel) {
+        if (!PermissionService.canUse(player, channel)) {
+            player.sendMessage(ChatColor.RED + "You do not have permission to use " + channel.displayName() + " chat.");
+            return;
+        }
+        var state = chat.state(player);
+        if (state.channel == channel) {
+            if (channel == ChatModes.LOCAL || channel == ChatModes.GLOBAL) {
+                player.sendMessage(ChatColor.YELLOW + "You are already in " + channel.displayName() + " chat.");
+            } else {
+                ChatModes fallback = chat.fallback(player);
+                if (fallback == null) {
+                    player.sendMessage(ChatColor.RED + "You do not have permission to join Global or Local chat.");
+                } else {
+                    state.channel = fallback;
+                    player.sendMessage(ChatColor.GREEN + "You returned to " + fallback.displayName() + " chat.");
+                }
+            }
+        } else {
+            state.channel = channel;
+            player.sendMessage(ChatColor.GREEN + "You are now in " + channel.displayName() + " chat.");
+        }
+    }
+
+    private static String toggleMessage(String name, boolean enabled) {
+        return (enabled ? ChatColor.GREEN : ChatColor.YELLOW) + name + (enabled ? " enabled." : " disabled.");
+    }
+
+    private static boolean allowed(CommandSender sender, String permission) {
+        if (sender.hasPermission(permission)) {
+            return true;
+        }
+        sender.sendMessage(ChatColor.RED + "You do not have permission to use this command.");
+        return false;
     }
 }
