@@ -1,6 +1,8 @@
 package me.help.betterlocalchat.handlers;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URI;
@@ -13,13 +15,14 @@ class DiscordWebhookService implements AutoCloseable {
     private record AllowedMentions(List<String> parse) {}
     private record Payload(String username, String content, AllowedMentions allowed_mentions) {}
 
+    private static final long MAX_RETRY_WAIT_MILLIS = 2_000;
     private static final Gson JSON = new Gson();
     private final BackgroundWork worker;
     private final Logger logger;
 
     DiscordWebhookService(Logger logger) {
         this.logger = logger;
-        worker = new BackgroundWork("discord", 128, logger);
+        worker = new BackgroundWork("discord", 128, 5, logger);
     }
 
     static String jsonPayload(String sender, String text) {
@@ -44,6 +47,20 @@ class DiscordWebhookService implements AutoCloseable {
     }
 
     private void post(URI endpoint, String payload) {
+        long retryDelay = postOnce(endpoint, payload, true);
+        if (retryDelay < 0) {
+            return;
+        }
+        try {
+            Thread.sleep(retryDelay);
+            postOnce(endpoint, payload, false);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            logger.warning("Discord webhook retry interrupted during shutdown.");
+        }
+    }
+
+    private long postOnce(URI endpoint, String payload, boolean canRetry) {
         HttpsURLConnection connection = null;
         try {
             connection = (HttpsURLConnection) endpoint.toURL().openConnection();
@@ -60,6 +77,26 @@ class DiscordWebhookService implements AutoCloseable {
                 body.write(data);
             }
             int status = connection.getResponseCode();
+            if (status == 429 && canRetry) {
+                String retryAfter = connection.getHeaderField("Retry-After");
+                long delay = retryMillis(retryAfter);
+                if (delay < 0 && connection.getErrorStream() != null) {
+                    try (var response = connection.getErrorStream()) {
+                        var json = JsonParser.parseString(new String(response.readNBytes(2048), StandardCharsets.UTF_8));
+                        if (json.isJsonObject() && json.getAsJsonObject().has("retry_after")) {
+                            var value = json.getAsJsonObject().get("retry_after");
+                            if (value.isJsonPrimitive()) {
+                                delay = retryMillis(value.getAsString());
+                            }
+                        }
+                    } catch (JsonParseException ignored) {
+                        // An invalid response does not warrant a retry.
+                    }
+                }
+                if (delay >= 0 && delay <= MAX_RETRY_WAIT_MILLIS) {
+                    return delay;
+                }
+            }
             if (status < 200 || status >= 300) {
                 logger.warning("Discord webhook returned HTTP " + status + ".");
             }
@@ -71,6 +108,21 @@ class DiscordWebhookService implements AutoCloseable {
                 connection.disconnect();
             }
         }
+        return -1;
+    }
+
+    static long retryMillis(String value) {
+        if (value != null) {
+            try {
+                double seconds = Double.parseDouble(value);
+                if (Double.isFinite(seconds) && seconds >= 0) {
+                    return (long) Math.ceil(seconds * 1000);
+                }
+            } catch (NumberFormatException ignored) {
+                // Discord sends the wait as seconds, optionally with a fractional part.
+            }
+        }
+        return -1;
     }
 
     @Override

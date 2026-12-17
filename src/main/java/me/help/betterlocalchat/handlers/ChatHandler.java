@@ -2,6 +2,7 @@ package me.help.betterlocalchat.handlers;
 
 import java.net.URI;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -20,6 +21,7 @@ import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 public final class ChatHandler implements Listener, AutoCloseable {
+    private static final long CHAT_TIMEOUT_SECONDS = 5;
     private final BetterLocalChat plugin;
     private final PlayerStateService players = new PlayerStateService();
     private final ChatFormatter formatter;
@@ -99,18 +101,19 @@ public final class ChatHandler implements Listener, AutoCloseable {
         }
 
         // Wait for the routing decision before the server may broadcast the original event.
+        ChatDecision decision = new ChatDecision(event, TimeUnit.SECONDS.toNanos(CHAT_TIMEOUT_SECONDS));
         Future<Void> task = null;
         try {
             task = plugin.getServer().getScheduler().callSyncMethod(plugin, () -> {
-                handleChat(event);
+                handleChat(decision);
                 return null;
             });
-            task.get(5, TimeUnit.SECONDS);
+            task.get(CHAT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException error) {
-            event.setCancelled(true);
+            decision.cancel();
             Thread.currentThread().interrupt();
         } catch (ExecutionException | TimeoutException | RuntimeException error) {
-            event.setCancelled(true);
+            decision.cancel();
             plugin.getLogger().log(Level.WARNING, "Could not safely route a chat message.", error);
         } finally {
             if (task != null && !task.isDone()) {
@@ -120,48 +123,58 @@ public final class ChatHandler implements Listener, AutoCloseable {
     }
 
     void handleChat(AsyncPlayerChatEvent event) {
-        if (event.isCancelled()) {
+        handleChat(new ChatDecision(event, 0));
+    }
+
+    private void handleChat(ChatDecision decision) {
+        if (decision.finished()) {
             return;
         }
+        AsyncPlayerChatEvent event = decision.event;
         Player sender = event.getPlayer();
         if (!sender.isOnline()) {
-            event.setCancelled(true);
+            decision.cancel();
             return;
         }
         long now = System.currentTimeMillis();
-        ChannelService.Message message = channels.resolve(state(sender).channel, event.getMessage());
+        ChannelService.Message message = channels.resolve(state(sender).channel, decision.input);
         String rejection = channels.rejection(sender, message, now);
         if (rejection != null) {
-            event.setCancelled(true);
-            sender.sendMessage(ChatColor.RED + rejection);
+            if (decision.claimManaged()) {
+                sender.sendMessage(ChatColor.RED + rejection);
+            }
             return;
         }
 
         ChatModes channel = message.channel();
-        Set<Player> originalRecipients = event.getRecipients();
-        Set<Player> recipients = channels.recipients(sender, channel, originalRecipients);
+        Set<Player> candidates = decision.recipients();
+        if (candidates == null) {
+            return;
+        }
+        Set<Player> recipients = channels.recipients(sender, channel, candidates);
         String deliveredText;
         if (channel == ChatModes.GLOBAL && !handleGlobalPrefix) {
             try {
-                if (originalRecipients.size() != recipients.size()) {
-                    originalRecipients.retainAll(recipients);
+                if (!decision.allowNative(message.text(), candidates.size(), recipients)) {
+                    return;
                 }
             } catch (UnsupportedOperationException error) {
-                event.setCancelled(true);
                 sender.sendMessage(ChatColor.RED + "The server chat formatter did not allow safe recipient filtering.");
                 return;
             }
-            if (!message.text().equals(event.getMessage())) {
-                event.setMessage(message.text());
-            }
             deliveredText = message.text();
         } else {
-            event.setCancelled(true);
-            deliveredText = formatter.format(sender, message.text());
-            formatter.send(sender, recipients, formatter.format(sender, chatPrefixes.get(channel)),
-                    deliveredText, hover, clickCommand, channel, channels.radius());
+            deliveredText = ChatFormatter.messageText(channel, message.text());
+            String prefix = formatter.formatTemplate(sender, chatPrefixes.get(channel));
+            String hoverText = formatter.formatTemplate(sender, hover.replace("%player%", sender.getName()));
+            Runnable deliver = formatter.prepareDelivery(
+                    sender, recipients, prefix, deliveredText, hoverText, clickCommand, channel, channels.radius());
+            if (!decision.claimManaged()) {
+                return;
+            }
+            deliver.run();
         }
-        channels.recordAccepted(sender, channel, now);
+        channels.recordAccepted(sender, channel, System.currentTimeMillis());
         mentions.notifyRecipients(recipients, deliveredText, mentionSound, mentionVolume, mentionPitch);
 
         String plain = ChatColor.stripColor(deliveredText);
@@ -174,9 +187,68 @@ public final class ChatHandler implements Listener, AutoCloseable {
         }
     }
 
+    // Only the event decision is synchronized. No formatter hooks or delivery run under this lock.
+    private static final class ChatDecision {
+        private final AsyncPlayerChatEvent event;
+        private final String input;
+        private final long started = System.nanoTime();
+        private final long timeoutNanos;
+        private boolean decided;
+
+        private ChatDecision(AsyncPlayerChatEvent event, long timeoutNanos) {
+            this.event = event;
+            this.input = event.getMessage();
+            this.timeoutNanos = timeoutNanos;
+            decided = event.isCancelled();
+        }
+
+        synchronized boolean finished() {
+            if (timeoutNanos > 0 && System.nanoTime() - started >= timeoutNanos) {
+                cancel();
+            }
+            return decided;
+        }
+
+        synchronized Set<Player> recipients() {
+            return finished() ? null : new LinkedHashSet<>(event.getRecipients());
+        }
+
+        synchronized boolean cancel() {
+            if (decided) {
+                return false;
+            }
+            decided = true;
+            event.setCancelled(true);
+            return true;
+        }
+
+        synchronized boolean claimManaged() {
+            return !finished() && cancel();
+        }
+
+        synchronized boolean allowNative(String message, int candidateCount, Set<Player> recipients) {
+            if (finished()) {
+                return false;
+            }
+            try {
+                if (candidateCount != recipients.size()) {
+                    event.getRecipients().retainAll(recipients);
+                }
+                if (!message.equals(input)) {
+                    event.setMessage(message);
+                }
+                decided = true;
+                return true;
+            } catch (UnsupportedOperationException error) {
+                cancel();
+                throw error;
+            }
+        }
+    }
+
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        players.remove(event.getPlayer().getUniqueId());
+        players.remove(event.getPlayer().getUniqueId(), System.currentTimeMillis());
     }
 
     PlayerStateService.State state(Player player) {

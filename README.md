@@ -39,8 +39,10 @@ Local and Global permissions are granted to everyone by default. Staff and Devel
 - `local-chat-radius` sets the range in blocks. Local chat stays in the sender’s world except for players who explicitly enable local view or spy mode and hold the relevant permission.
 - `disabled-local-chat-worlds` and `disabled-global-chat-worlds` restrict where a message can be sent. `global-chat-cooldown` controls the Global delay. `chat.cooldown.bypass` skips it.
 - Leave `handle-global-chat-prefix: false` to use the server’s existing Global formatter. BetterLocalChat still applies permissions, cooldowns, world restrictions, and recipient visibility. Plugin-formatted channels support custom prefixes and interactive player names.
-- With [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) installed, plugin-formatted text can expand placeholders. Mentions play for matching player names who received the message. Set `mention-sound: "NONE"` to disable mention sounds.
-- Accepted messages are written to per-channel UTF-8 logs by default. Set `log-chat: false` to disable file logging. Discord forwarding is opt-in per channel through an HTTPS webhook. Keep webhook URLs private and configure restricted channels only with destinations intended for those messages.
+- With PlaceholderAPI installed, configured channel prefixes and hover text can expand placeholders. BetterLocalChat leaves placeholder tokens in player messages as text. Local messages use the distance tint for the entire message. [PlaceholderAPI](https://www.spigotmc.org/resources/placeholderapi.6245/) Mentions play for matching player names who received the message. Set `mention-sound: "NONE"` to disable mention sounds.
+- Accepted messages are written to daily per-channel UTF-8 logs by default. Files roll over at 8 MiB and the plugin removes dated logs older than 14 days when it starts writing for a new day. Existing undated logs are kept. Set `log-chat: false` to disable file logging.
+- Discord forwarding is opt-in per channel through an HTTPS webhook. Keep webhook URLs private and configure restricted channels only with destinations intended for those messages. HTTP 429 responses are retried once when Discord asks for a wait of up to two seconds.
+- The Global cooldown remains in effect if a player disconnects and rejoins before it expires. On shutdown, each background queue has up to five seconds to finish. The server log reports when work is discarded.
 
 ## Build and test
 
@@ -49,5 +51,9 @@ Run `mvn verify` with Java 21. JUnit covers channel authorization, cancelled eve
 The [Paper smoke test](scripts/smoke_paper.py) downloads a checksum-verified server JAR, runs it in a temporary loopback-only directory, and verifies startup and console reload. It requires explicit acceptance of the [Minecraft EULA](https://aka.ms/MinecraftEULA). To run it locally after accepting the EULA, set `ACCEPT_MINECRAFT_EULA=true` in your environment and run:
 
 ```bash
-python scripts/smoke_paper.py 1.21.6 target/BetterLocalChat-0.3.0.jar
+python scripts/smoke_paper.py 1.21.6 target/BetterLocalChat-0.3.1.jar
 ```
+
+## License
+
+[All rights reserved](LICENSE). You may install and run official releases for free and edit your server configuration. Modifying the plugin, redistributing copies, or selling it requires written permission, subject to applicable law and platform terms.

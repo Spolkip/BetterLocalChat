@@ -83,5 +83,4 @@ jobs:
           version="${RELEASE_TAG#v}"
           jar="BetterLocalChat-$version.jar"
           test -f "$jar"
-          gh release create "$RELEASE_TAG" "$jar" --verify-tag --title "BetterLocalChat $version" \
-            --notes "Enforces all channel permissions, respects chat cancellation, restores global formatter compatibility, and limits mentions to recipients. Includes bounded chat logging, safer Discord webhooks, and a Paper compatibility matrix. See the README for Java requirements and tested versions."
+          gh release create "$RELEASE_TAG" "$jar" --verify-tag --title "BetterLocalChat $version" --notes-from-tag

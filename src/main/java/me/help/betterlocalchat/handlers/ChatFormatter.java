@@ -1,14 +1,16 @@
 package me.help.betterlocalchat.handlers;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import me.clip.placeholderapi.PlaceholderAPI;
+import net.md_5.bungee.api.ChatColor;
 import net.md_5.bungee.api.chat.ClickEvent;
 import net.md_5.bungee.api.chat.HoverEvent;
 import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.chat.hover.content.Text;
-import org.bukkit.ChatColor;
 import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
@@ -30,31 +32,37 @@ final class ChatFormatter {
     }
 
     static String colors(String text) {
-        return ChatColor.translateAlternateColorCodes('&', HEX.matcher(text).replaceAll(ChatFormatter::legacyHex));
+        return org.bukkit.ChatColor.translateAlternateColorCodes('&', HEX.matcher(text).replaceAll(ChatFormatter::legacyHex));
     }
 
-    String format(Player player, String text) {
+    String formatTemplate(Player player, String text) {
         if (text.indexOf('%') >= 0 && plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
             text = PlaceholderAPI.setPlaceholders(player, text);
         }
         return colors(text);
     }
 
-    void send(Player sender, Set<Player> recipients, String prefix, String text,
-              String hover, String command, ChatModes channel, int radius) {
+    static String messageText(ChatModes channel, String text) {
+        return channel == ChatModes.LOCAL ? org.bukkit.ChatColor.stripColor(text) : colors(text);
+    }
+
+    Runnable prepareDelivery(Player sender, Set<Player> recipients, String prefix, String text,
+                             String hover, String command, ChatModes channel, int radius) {
         TextComponent player = new TextComponent(sender.getName());
         player.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
-                new Text(TextComponent.fromLegacyText(format(sender, hover.replace("%player%", sender.getName()))))));
+                new Text(TextComponent.fromLegacyText(hover))));
         player.setClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, command.replace("%player%", sender.getName())));
         Location origin = channel == ChatModes.LOCAL ? sender.getLocation() : null;
+        List<Runnable> deliveries = new ArrayList<>(recipients.size());
         for (Player recipient : recipients) {
-            String tint = "§f";
+            ChatColor tint = ChatColor.WHITE;
             if (origin != null) {
                 if (!origin.getWorld().equals(recipient.getWorld())) {
-                    tint = "§7";
+                    tint = ChatColor.GRAY;
                 } else {
                     double distance = origin.distance(recipient.getLocation());
-                    tint = distance <= radius / 3.0 ? "§f" : distance <= radius * 2.0 / 3.0 ? "§7" : "§8";
+                    tint = distance <= radius / 3.0 ? ChatColor.WHITE
+                            : distance <= radius * 2.0 / 3.0 ? ChatColor.GRAY : ChatColor.DARK_GRAY;
                 }
             }
 
@@ -64,10 +72,17 @@ final class ChatFormatter {
             }
             line.addExtra(player.duplicate());
             line.addExtra(new TextComponent(": "));
-            for (var component : TextComponent.fromLegacyText(tint + text)) {
-                line.addExtra(component);
+            if (channel == ChatModes.LOCAL) {
+                TextComponent body = new TextComponent(text);
+                body.setColor(tint);
+                line.addExtra(body);
+            } else {
+                for (var component : TextComponent.fromLegacyText(tint + text)) {
+                    line.addExtra(component);
+                }
             }
-            recipient.spigot().sendMessage(line);
+            deliveries.add(() -> recipient.spigot().sendMessage(line));
         }
+        return () -> deliveries.forEach(Runnable::run);
     }
 }

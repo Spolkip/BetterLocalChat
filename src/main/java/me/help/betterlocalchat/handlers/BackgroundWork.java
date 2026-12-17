@@ -11,10 +11,12 @@ final class BackgroundWork implements AutoCloseable {
     private final ThreadPoolExecutor executor;
     private final Logger logger;
     private final String name;
+    private final long drainSeconds;
     private final AtomicBoolean reportedFull = new AtomicBoolean();
 
-    BackgroundWork(String name, int capacity, Logger logger) {
+    BackgroundWork(String name, int capacity, long drainSeconds, Logger logger) {
         this.name = name;
+        this.drainSeconds = drainSeconds;
         this.logger = logger;
         executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(capacity), task -> {
             Thread thread = new Thread(task, "BetterLocalChat-" + name);
@@ -38,12 +40,18 @@ final class BackgroundWork implements AutoCloseable {
     public void close() {
         executor.shutdown();
         try {
-            if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
+            if (!executor.awaitTermination(drainSeconds, TimeUnit.SECONDS)) {
+                stopPendingWork();
             }
         } catch (InterruptedException error) {
-            executor.shutdownNow();
+            stopPendingWork();
             Thread.currentThread().interrupt();
         }
+    }
+
+    private void stopPendingWork() {
+        int discarded = executor.shutdownNow().size();
+        logger.warning("BetterLocalChat " + name + " did not finish draining. Discarded " + discarded
+                + " queued entries. An in-progress entry may also be incomplete.");
     }
 }

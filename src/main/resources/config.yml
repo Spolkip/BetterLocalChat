@@ -6,7 +6,8 @@
 # The maximum distance (in blocks) that players can hear Local Chat.
 local-chat-radius: 100
 
-# Write accepted messages to per-channel files under plugins/BetterLocalChat/logs.
+# Write accepted messages to daily per-channel files under plugins/BetterLocalChat/logs.
+# Dated logs roll over at 8 MiB and are retained for 14 days.
 log-chat: true
 
 # If true, the plugin will format global chat. If you use a different plugin

@@ -5,7 +5,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>me.help</groupId>
     <artifactId>BetterLocalChat</artifactId>
-    <version>0.3.0</version>
+    <version>0.3.1</version>
     <name>BetterLocalChat</name>
 
     <properties>
@@ -55,6 +55,11 @@
     </dependencies>
     <build>
         <resources>
+            <resource>
+                <directory>${project.basedir}</directory>
+                <targetPath>META-INF/BetterLocalChat</targetPath>
+                <includes><include>LICENSE</include></includes>
+            </resource>
             <resource>
                 <directory>src/main/resources</directory>
                 <filtering>true</filtering>
